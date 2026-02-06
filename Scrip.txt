@@ -1,0 +1,181 @@
+Scrip : 
+  
+  # Projet info
+  #-------------Packages----------
+install.packages("corrplot")
+install.packages("tidyverse")
+library(tidyverse)
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(forcats)
+library(corrplot)
+#Importation
+table_pro_col <- read.csv( "/Users/ismaeldiallo/Desktop/table_pro_col.csv" ,sep = ( "," ) , dec=( "." ) , header = TRUE )
+view(table_pro_col)
+nrow(table_pro_col)
+ncol(table_pro_col)
+dim(table_pro_col)
+names(table_pro_col)
+# Comprendre la distribution des variable quantitatives
+summary(table_pro_col %>%
+          select(prix_moyen,duree_moyenne,montant_engage))
+table_pro_col %>%
+  summarise(across(c(prix_moyen, duree_moyenne, montant_engage), ~sd(.x, na.rm = TRUE)))
+
+# Histogramme 
+ggplot(table_pro_col, aes(x=prix_moyen)) + geom_histogram(bins = 30, fill="skyblue",color="black")+
+  ggtitle("Distribution du prix moyen des formations")+
+  ylab("Nombre de formation")+
+  xlab("Prix moyen")
+
+#Variable qualitatives (pourcenatge)
+quali_variables <- c("region_lieu_formation", "statut_dossier", "type_referentiel", "libelle_formacode_principal")
+table_pro_col %>%
+  select(all_of(quali_variables)) %>%
+  pivot_longer(cols = everything(), names_to = "Variable", values_to = "Categorie") %>%
+  group_by(Variable, Categorie) %>%
+  summarise(Nombre = n(), .groups = "drop") %>%
+  mutate(Pourcentage = round(Nombre / sum(Nombre) * 100, 2)) %>%
+  arrange(Variable, desc(Pourcentage))
+
+#le top 10 des categorie de foramtion sur un Graphique
+# filtrer
+table_top_10 <- table_pro_col %>%
+  count(libelle_formacode_principal)%>%
+  top_n(10, n)
+
+table_top_10 <- table_pro_col %>%
+  group_by(libelle_formacode_principal) %>%
+  summarise(nb_dossiers = sum(nb_dossiers, na.rm = TRUE)) %>%
+  slice_max(order_by = nb_dossiers, n = 10)
+head(table_top_10)
+
+# graphique
+ggplot(table_top_10, aes(x = fct_infreq(libelle_formacode_principal), y=nb_dossiers)) +
+  geom_point(fill = "lightblue", color = "black") +
+  labs(title = "Répartition des formations par libellé principal",
+       x = "Libellé de formation",
+       y = "Nombre de dossiers") +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1, vjust = 1))
+
+# Facteurs qui influencent le recours à la formation
+recours_domaine <- table_pro_col %>%
+  group_by(domaine_formation_nsf) %>%
+  summarise(
+    nb_moyen_dossiers = mean(nb_dossiers, na.rm = TRUE),
+    nb_total_dossiers = sum(nb_dossiers, na.rm = TRUE),
+    nb_titres = n()
+  ) %>%
+  arrange(desc(nb_total_dossiers))
+recours_domaine
+
+# Analyse des variables quantitatives 
+table_pro_col_cor<- table_pro_col[, c("nb_dossiers", "prix_moyen", "duree_moyenne", "montant_engage", "part_titulaire")]
+Mcor<-cor(table_pro_col_cor)
+corrplot(Mcor,method = c("number"))
+
+# Visualisation des nuages de point avec une droite de tendance pour voir la linearité
+ggplot(table_pro_col, aes(x = prix_moyen, y = nb_dossiers)) +
+  geom_point(color = "black", pch=1) +
+  geom_smooth(method = "lm", color = "red") +
+  labs(title = "Relation entre nb_dossiers et prix moyen",
+       x = "Prix moyen",
+       y = "Nombre de dossiers")
+
+# Test de Student 
+t.test(nb_dossiers ~ (prix_moyen > median(prix_moyen)), data = table_pro_col)
+
+#Boxplot
+ggplot(table_pro_col, aes(x = domaine_formation_nsf, y = nb_dossiers)) +
+  geom_boxplot(fill = "lightblue") +
+  coord_flip() +
+  labs(
+    title = "Répartition du nombre de dossiers par domaine de formation",
+    x = "Domaine de formation",
+    y = "Nombre de dossiers"
+  )
+names(table_pro_col)
+
+#teste: Anova
+anova_domaine <- aov(nb_dossiers ~ domaine_formation_nsf, data = table_pro_col)
+summary(anova_domaine) 
+
+# Régression linéaire(variable quantitatif et catégoriel)
+modele_recours <- lm(nb_dossiers ~ prix_moyen + duree_moyenne + montant_engage + part_titulaire +
+                       domaine_formation_nsf + region_lieu_formation, data = table_pro_col)
+summary(modele_recours) # pvalue < 5%
+
+
+# Analyse de la réussite des formations CPF
+# Pourcentage:
+repartition_statut <- table_pro_col %>%
+  group_by(statut_dossier) %>%
+  summarise(nb_dossiers= sum(nb_dossiers,na.rm = TRUE)) %>%
+  mutate(pourcentage = round(nb_dossiers / sum(nb_dossiers) *100, 2)) %>%
+  arrange(desc(pourcentage))
+
+repartition_statut
+
+# Visualiation de la reussite
+ggplot(table_pro_col, aes(x=statut_dossier, fill=statut_dossier)) +
+  geom_bar()+
+  labs(title = "Répartition des dossiers selon le statut (réussite ou non)",
+       x ="Statut du dossier",
+       y="Nombre de formations") +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1),
+        legend.position = "none") 
+# Test du χ² (Chi-deux) : Lien
+# Tableau croisé domaine x statut_dossiers
+tab_domaine <- table(table_pro_col$domaine_formation_nsf, table_pro_col$statut_dossier)
+#Monte Carlo
+chisq.test(tab_domaine, simulate.p.value = TRUE, B = 10000)
+# Même test pour la région
+tab_region <- table(table_pro_col$region_lieu_formation, table_pro_col$statut_dossier)
+#Monte Carlo
+chisq_region <- chisq.test(tab_region, simulate.p.value = TRUE, B = 10000)
+chisq_region
+
+# Transformation du statut de dossier en variable binaire (réussite = 1 / non réussite = 0)
+table_pro_col <- table_pro_col %>%
+  mutate(reussite = ifelse(statut_dossier=="Clos - Réalisation Totale", 1,0))
+table(table_pro_col$reussite)
+
+# Visualisation en pourcentage ou le taux de reussite
+ggplot(table_pro_col, aes(x = factor(reussite), fill = factor(reussite))) +
+  geom_bar() +
+  labs(title = "Répartition des dossiers selon la réussite",
+       x = "Réussite (1 = Oui, 0 = Non)",
+       y = "Nombre de dossiers") +
+  theme(legend.position = "none") 
+
+#On appliquer le test de shapiro sur les variables prix moeyen et dure moyen
+shapiro.test(table_pro_col$prix_moyen)
+shapiro.test(table_pro_col$duree_moyenne)
+
+# on vas faire le. teste de wicoxone (prix_moyen,durée_moyen)
+wilcox_duree <- wilcox.test(duree_moyenne ~ reussite, data = table_pro_col)
+wilcox_duree
+wilcox_prix <- wilcox.test(prix_moyen ~ reussite, data = table_pro_col)
+wilcox_prix
+
+# Difference entre les formation reussit et non reussit
+aggregate(duree_moyenne ~ reussite, data = table_pro_col, median)
+
+#Maintenant on vas cherche a prédire la probalité de reussite selon plusieurs autre variable pour
+#(régression logistique de la réussite)
+
+modele_reussite <- glm(reussite ~ prix_moyen + duree_moyenne + montant_engage +
+                         domaine_formation_nsf + region_lieu_formation,
+                       data = table_pro_col, family = "binomial")
+summary(modele_reussite)
+
+
+
+
+
+
+
+
+
+
